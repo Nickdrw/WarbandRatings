@@ -405,6 +405,24 @@ assert(Database.SaveCharacter("pvp-42", saved))
 assert(saved.combatStats == nil and saved.combatStatsVersion == nil,
     "merging an old snapshot restored retired data")
 
+saved.titleProgress = {
+    legend = { achievementID = 62932, quantity = 12, required = 100 },
+    gladiator = { achievementID = 62930, quantity = 7, required = 50 },
+}
+local function SaveTitleProgress(progress)
+    return Database.SaveCharacter("pvp-42", {
+        name = "Tester", realm = "Realm", ratings = {}, currentSpecID = 269,
+        titleProgress = progress,
+    })
+end
+assert(SaveTitleProgress({ gladiator = { achievementID = 62930, quantity = 8, required = 50 } }))
+assert(saved.titleProgress.legend.quantity == 12 and saved.titleProgress.gladiator.quantity == 8,
+    "refreshing one title must preserve the other's unavailable counter across spec changes")
+assert(SaveTitleProgress({}) and SaveTitleProgress(nil))
+assert(saved.titleProgress.legend.quantity == 12 and saved.titleProgress.gladiator.quantity == 8,
+    "refreshes without achievement data must preserve recorded progress")
+assert(historical.titleProgress == nil, "title progress must stay within its character and season")
+
 WarbandRatingsDB.settings = true
 Database.Init()
 assert(type(WarbandRatingsDB.settings) == "table",

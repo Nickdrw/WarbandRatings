@@ -317,6 +317,27 @@ function DataCollection.RefreshWarbandConquestCap(seasonKey, maximum)
     return changed
 end
 
+local function CollectTitleProgress(seasonKey)
+    local progress = {}
+    if not Season.GetFeature or not _G.GetAchievementCriteriaInfo then return progress end
+
+    for _, featureKey in ipairs({ "legend", "gladiator" }) do
+        local feature = Season.GetFeature(featureKey, seasonKey)
+        if feature then
+            local ok, _, _, _, quantity, required = pcall(_G.GetAchievementCriteriaInfo, feature.achievementID, 1)
+            quantity, required = tonumber(quantity), tonumber(required)
+            if ok and quantity and quantity >= 0 and required and required > 0 then
+                progress[featureKey] = {
+                    achievementID = feature.achievementID,
+                    quantity = math.min(quantity, required),
+                    required = required,
+                }
+            end
+        end
+    end
+    return progress
+end
+
 function DataCollection.CollectCurrentCharacter(seasonKey)
     seasonKey = seasonKey or Season.GetContentSeasonKey()
     if not Database.IsValidSeasonKey(seasonKey) then return nil end
@@ -432,6 +453,7 @@ function DataCollection.CollectCurrentCharacter(seasonKey)
         level = level,
         ratings = globalRatings,
         pvpStats = globalPVPStats,
+        titleProgress = CollectTitleProgress(seasonKey),
         itemCounts = {
             [Database.HELIOTROPE_ITEM_ID] = GetCharacterHeliotropeCount(),
         },

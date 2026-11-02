@@ -3,6 +3,7 @@
 -- luacheck: globals GetMaxLevelForPlayerExpansion UnitGUID RequestRatedInfo
 -- luacheck: globals GetPersonalRatedInfo GetBattlefieldWinner GetBattlefieldTeamInfo
 -- luacheck: globals C_PvP IsInInstance
+-- luacheck: globals GetAchievementCriteriaInfo
 
 local now = 1000
 local rating = 1500
@@ -583,5 +584,41 @@ assert(DataCollection.MarkRatedStatsUpdated())
 DataCollection.CollectCurrentCharacter()
 assert(WarbandRatingsDB.seasons["pvp-42"].characters["Tester-Realm"].ratings.arena3v3 == 0,
     "fresh zero PvP rating was incorrectly replaced with a stored value")
+
+local titleCounts = { [62932] = 12, [62930] = 7 }
+ns.Season.GetFeature = function(featureKey, seasonKey)
+    if seasonKey ~= "pvp-42" then return nil end
+    return { achievementID = featureKey == "legend" and 62932 or 62930 }
+end
+GetAchievementCriteriaInfo = function(achievementID, criteriaIndex)
+    assert(criteriaIndex == 1, "title progress must read the first seasonal criterion")
+    return nil, nil, false, titleCounts[achievementID], achievementID == 62932 and 100 or 50
+end
+local titleData = DataCollection.CollectCurrentCharacter()
+assert(titleData.titleProgress.legend.quantity == 12 and titleData.titleProgress.legend.required == 100,
+    "Legend progress must be collected independently of current rating")
+assert(titleData.titleProgress.gladiator.quantity == 7 and titleData.titleProgress.gladiator.achievementID == 62930,
+    "Gladiator progress must be stored separately from Legend")
+currentName = "Alt"
+titleCounts[62932], titleCounts[62930] = 0, 55
+titleData = DataCollection.CollectCurrentCharacter()
+assert(titleData.titleProgress.legend.quantity == 0 and titleData.titleProgress.gladiator.quantity == 50,
+    "another character's zero and completed counters must be collected and clamped to the goal")
+assert(WarbandRatingsDB.seasons["pvp-42"].characters["Tester-Realm"].titleProgress.legend.quantity == 12,
+    "collecting another character must not change recorded progress")
+titleCounts[62932] = nil
+titleData = DataCollection.CollectCurrentCharacter()
+assert(titleData.titleProgress.legend == nil and titleData.titleProgress.gladiator.quantity == 50,
+    "an unavailable criterion must not prevent collecting the other title")
+GetAchievementCriteriaInfo = function() error("Not loaded") end
+assert(next(DataCollection.CollectCurrentCharacter().titleProgress) == nil,
+    "unavailable achievement data must not interrupt character collection")
+GetAchievementCriteriaInfo = nil
+assert(next(DataCollection.CollectCurrentCharacter().titleProgress) == nil,
+    "character collection must work without the achievement API")
+GetAchievementCriteriaInfo = function() error("Unknown seasons must not read previous achievements") end
+contentSeasonKey = "pvp-41"
+assert(next(DataCollection.CollectCurrentCharacter().titleProgress) == nil,
+    "a season without title metadata must not inherit another season's counters")
 
 print("data collection tests passed")

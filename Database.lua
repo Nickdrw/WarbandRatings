@@ -664,6 +664,10 @@ function Database.SaveCharacter(seasonKey, data)
         existing.ratings = data.ratings
         existing.itemCounts = data.itemCounts or existing.itemCounts or {}
         existing.pvpStats = MergePVPStats(existing.pvpStats, data.pvpStats)
+        existing.titleProgress = existing.titleProgress or {}
+        for featureKey, progress in pairs(data.titleProgress or {}) do
+            existing.titleProgress[featureKey] = progress
+        end
         existing.lastMMR = existing.lastMMR or {}
         if data.lastMMR then
             for k, v in pairs(data.lastMMR) do

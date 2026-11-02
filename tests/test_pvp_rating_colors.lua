@@ -119,4 +119,54 @@ assert(FindLine("Season Best:").text == "|T2023051:14:14:0:0|t 2,100",
 AssertColor(FindLine("Best Rating:", 1).color, UI.GetActiveTheme().muted, "zero best ratings should stay muted")
 assert(FindLine("Best Rating:", 1).text == "0", "zero best ratings should not show a badge")
 
+local function HasLine(label)
+    for _, line in ipairs(lines) do
+        if line.label == label then return true end
+    end
+    return false
+end
+
+selectedSeason = "pvp-42"
+character.seasonKey = selectedSeason
+character.titleProgress = {
+    legend = { achievementID = 62932, quantity = 12, required = 100 },
+    gladiator = { achievementID = 62930, quantity = 7, required = 50 },
+}
+UI.PVPTooltip.Show({}, character, 64, col)
+assert(FindLine("Legend:").text == "12/100" and not HasLine("Gladiator:"),
+    "Solo Shuffle tooltips must show recorded Legend progress even below Elite")
+UI.PVPTooltip.Show({}, character, 63, col)
+assert(FindLine("Legend:").text == "12/100",
+    "character-wide Legend progress must appear for every specialization")
+local arenaCol = { key = "arena3v3", bracketIndex = 2 }
+UI.PVPTooltip.Show({}, character, nil, arenaCol)
+assert(FindLine("Gladiator:").text == "7/50" and not HasLine("Legend:"),
+    "3v3 tooltips must show only Gladiator progress")
+for _, key in ipairs({ "arena2v2", "soloBG", "rbg10v10" }) do
+    UI.PVPTooltip.Show({}, character, 64, { key = key, label = key, bracketIndex = 1 })
+    assert(not HasLine("Legend:") and not HasLine("Gladiator:"),
+        "unrelated brackets must not show title progress")
+end
+character.titleProgress.legend.quantity = 100
+UI.PVPTooltip.Show({}, character, 64, col)
+assert(FindLine("Legend:").text == "100/100", "completed title progress must remain visible")
+character.titleProgress.legend.quantity = 0
+UI.PVPTooltip.Show({}, character, 64, col)
+assert(not HasLine("Legend:"), "zero progress must stay hidden like the queue helper")
+character.titleProgress.legend.quantity = 12
+selectedSeason = "pvp-41"
+UI.PVPTooltip.Show({}, character, 64, col)
+assert(not HasLine("Legend:"), "seasons without title metadata must not show progress")
+selectedSeason = "pvp-42"
+character.seasonKey = "pvp-41"
+UI.PVPTooltip.Show({}, character, 64, col)
+assert(not HasLine("Legend:"), "another season's record must not supply title progress")
+character.seasonKey = selectedSeason
+character.titleProgress.legend.achievementID = 1
+UI.PVPTooltip.Show({}, character, 64, col)
+assert(not HasLine("Legend:"), "a mismatched achievement must not supply title progress")
+character.titleProgress = nil
+UI.PVPTooltip.Show({}, character, 64, col)
+assert(not HasLine("Legend:"), "older records without title counters must still render")
+
 print("PvP rating color tests passed")

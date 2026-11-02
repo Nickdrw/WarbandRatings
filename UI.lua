@@ -3358,6 +3358,19 @@ function UI.PVPTooltip.Show(owner, charData, specID, col)
 
     local seasonKey = ns.SeasonUI and ns.SeasonUI.GetSelectedSeasonKey and ns.SeasonUI.GetSelectedSeasonKey()
         or (History and History.GetContentSeasonKey and History.GetContentSeasonKey())
+    local featureKey = col.key == "soloShuffle" and "legend" or col.key == "arena3v3" and "gladiator"
+    local feature = featureKey and seasonKey and ns.Season.GetFeature(featureKey, seasonKey)
+    local progress = featureKey and charData.titleProgress and charData.titleProgress[featureKey]
+    if feature and progress and charData.seasonKey == seasonKey
+        and progress.achievementID == feature.achievementID and (tonumber(progress.quantity) or 0) > 0
+    then
+        GameTooltip:AddDoubleLine(
+            feature.label .. ":",
+            FormatTooltipNumber(progress.quantity) .. "/" .. FormatTooltipNumber(progress.required),
+            theme.muted[1], theme.muted[2], theme.muted[3],
+            theme.text[1], theme.text[2], theme.text[3]
+        )
+    end
     local series = seasonKey and History and History.GetSeriesForSeason
         and History.GetSeriesForSeason(seasonKey, characterKey, col.key, specID)
     local recordedAt, recordedVersion, recordedBuild = UI.PVPTooltip.GetRatingRecord(series, rating)
