@@ -21,12 +21,27 @@ DEFAULT_CHAT_FRAME = {
 }
 
 local collections, bankScans, tableRefreshes, counterRefreshes = 0, 0, 0, 0
+local removedKey
+local renameChecks, forcedRename, renameKey = 0, nil, nil
 local historySessions, finishedHistorySessions = 0, 0
 local resumeHistorySession
 local ns = {
     DISPLAY_NAME = "Warband PvP Companion",
-    Database = { Init = function() end },
+    Database = {
+        Init = function() end,
+        RemoveCharacter = function(key)
+            removedKey = key
+            if key == "Oldname-Realm" then return true end
+            return false, "No saved character found."
+        end,
+    },
     History = { Init = function() return true end },
+    CharacterIdentity = {
+        CheckForRename = function(force, key)
+            renameChecks, forcedRename, renameKey = renameChecks + 1, force, key
+            return true
+        end,
+    },
     Season = {},
     DataCollection = {
         HandlePlayerEnteringWorld = function() end,
@@ -102,5 +117,42 @@ Event("PLAYER_ENTERING_WORLD", false, false)
 assert(historySessions == 2, "zoning after a reload should not reset the restored session")
 Event("PLAYER_LOGOUT")
 assert(finishedHistorySessions == 1, "logout should persist the session's overnight play-day assignments")
+
+local previousRenameChecks = renameChecks
+Event("PLAYER_REGEN_ENABLED")
+assert(renameChecks == previousRenameChecks + 1 and not forcedRename,
+    "ending combat must retry deferred automatic rename suggestions")
+SlashCmdList.WARBANDRATINGS("merge Oldname-Realm")
+assert(forcedRename and renameKey == "Oldname-Realm", "merge must open a review of the exact requested entry")
+SlashCmdList.WARBANDRATINGS("merge")
+assert(forcedRename and renameKey == nil, "merge without a name must review available candidates")
+previousRenameChecks = renameChecks
+SlashCmdList.WARBANDRATINGS("merge Oldname-Realm extra")
+assert(renameChecks == previousRenameChecks and messages[#messages]:find("Usage:", 1, true),
+    "ambiguous merge arguments must not review an arbitrary candidate")
+
+SlashCmdList.WARBANDRATINGS("remove")
+assert(removedKey == nil and messages[#messages]:find("Usage:", 1, true),
+    "removal without a character key must show usage")
+SlashCmdList.WARBANDRATINGS("remove Oldname-Realm extra")
+assert(removedKey == nil, "ambiguous removal arguments must not delete data")
+local previousRefreshes = tableRefreshes
+SlashCmdList.WARBANDRATINGS("  REMOVE Oldname-Realm  ")
+assert(removedKey == "Oldname-Realm" and tableRefreshes == previousRefreshes + 1,
+    "successful removal must use the exact key and refresh the table")
+assert(messages[#messages]:find("and its history from all seasons", 1, true))
+SlashCmdList.WARBANDRATINGS("remove Missing-Realm")
+assert(tableRefreshes == previousRefreshes + 1
+        and messages[#messages] == ns.DISPLAY_NAME .. ": No saved character found.",
+    "failed removal must report its reason without refreshing the table")
+removedKey = nil
+Event("SAVED_VARIABLES_TOO_LARGE", "WarbandRatingsDB")
+SlashCmdList.WARBANDRATINGS("remove Oldname-Realm")
+assert(removedKey == nil and messages[#messages]:find("unavailable", 1, true),
+    "removal must be disabled when SavedVariables cannot be loaded")
+previousRenameChecks = renameChecks
+SlashCmdList.WARBANDRATINGS("merge Oldname-Realm")
+Event("PLAYER_REGEN_ENABLED")
+assert(renameChecks == previousRenameChecks, "rename checks and merges must stop after a SavedVariables load failure")
 
 print("core refresh tests passed")

@@ -448,6 +448,7 @@ function DataCollection.CollectCurrentCharacter(seasonKey)
     local data = {
         name = name,
         realm = realm,
+        guid = UnitGUID and UnitGUID("player"),
         classFilename = classFilename,
         classID = classID,
         level = level,
@@ -559,6 +560,7 @@ function DataCollection.CollectPreseasonCharacter()
     local data = {
         name = name,
         realm = realm,
+        guid = UnitGUID and UnitGUID("player"),
         classFilename = classFilename,
         classID = classID,
         level = level,

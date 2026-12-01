@@ -423,6 +423,11 @@ function Database.Init()
     if WarbandRatingsDB.settings.sortDirection ~= "asc" and WarbandRatingsDB.settings.sortDirection ~= "desc" then
         WarbandRatingsDB.settings.sortDirection = "asc"
     end
+    if UnitGUID and UnitName then
+        local realm = GetNormalizedRealmName and GetNormalizedRealmName()
+            or GetRealmName and GetRealmName():gsub("%s", "")
+        Database.ReconcileCharacterIdentity(UnitName("player"), realm, UnitGUID("player"))
+    end
 end
 
 -- Migrate old flat-ratings format to new per-spec format
@@ -629,6 +634,94 @@ local function MergePVPStats(existing, incoming)
     return merged
 end
 
+local function RenameStatsOwner(statsByBracket, oldKey, newKey)
+    for _, stats in pairs(statsByBracket or {}) do
+        if stats.ownerCharacterKey == oldKey then
+            stats.ownerCharacterKey = newKey
+        end
+    end
+end
+
+-- Keep display keys compatible with graphs and the UI, but use the GUID to
+-- recognize a renamed character. Never infer identity from ratings or class.
+function Database.ReconcileCharacterIdentity(name, realm, guid)
+    if not Database.IsStorageReady()
+        or type(name) ~= "string" or name == ""
+        or type(realm) ~= "string" or realm == ""
+        or type(guid) ~= "string" or guid == ""
+    then
+        return false
+    end
+
+    local key = Utils.CharKey(name, realm)
+    local records = {}
+    -- Check every destination before moving anything; a reused name must not
+    -- merge two different characters or discard either one's history.
+    for _, season in pairs(WarbandRatingsDB.seasons or {}) do
+        local characters = season.characters or {}
+        local destination = characters[key]
+        local match
+        for oldKey, character in pairs(characters) do
+            if character.guid == guid or (oldKey == key and not character.guid) then
+                if match or (destination and destination ~= character) then return false end
+                match = { characters = characters, oldKey = oldKey, character = character }
+            end
+        end
+        -- A different GUID under this name in another season belongs to that
+        -- season's character. It only conflicts if we need to move a matching
+        -- GUID into the occupied slot in the same season.
+        if match then records[#records + 1] = match end
+    end
+
+    local sessions = WarbandRatingsDB.history and WarbandRatingsDB.history.lastSessions
+    for _, record in ipairs(records) do
+        local character, oldKey = record.character, record.oldKey
+        character.name, character.realm, character.guid = name, realm, guid
+        if oldKey ~= key then
+            record.characters[key] = character
+            record.characters[oldKey] = nil
+            RenameStatsOwner(character.pvpStats, oldKey, key)
+            for _, stats in pairs(character.specPVPStats or {}) do
+                RenameStatsOwner(stats, oldKey, key)
+            end
+            if sessions and sessions[oldKey] then
+                if not sessions[key] or (sessions[oldKey].endTime or 0) > (sessions[key].endTime or 0) then
+                    sessions[key] = sessions[oldKey]
+                end
+                sessions[oldKey] = nil
+            end
+        end
+    end
+    return true
+end
+
+function Database.RemoveCharacter(characterKey)
+    if not Database.IsStorageReady() then return false, "Saved character data is unavailable." end
+    if type(characterKey) ~= "string" or characterKey == "" then
+        return false, "Specify the exact saved Name-Realm."
+    end
+    if UnitName then
+        local realm = GetNormalizedRealmName and GetNormalizedRealmName()
+            or GetRealmName and GetRealmName():gsub("%s", "")
+        local name = UnitName("player")
+        if name and realm and characterKey == Utils.CharKey(name, realm) then
+            return false, "Cannot remove the logged-in character."
+        end
+    end
+
+    local removed = false
+    for _, season in pairs(WarbandRatingsDB.seasons or {}) do
+        if season.characters and season.characters[characterKey] then
+            season.characters[characterKey] = nil
+            removed = true
+        end
+    end
+    if not removed then return false, "No saved character found. Use the exact Name-Realm (case-sensitive, no spaces)." end
+    local sessions = WarbandRatingsDB.history and WarbandRatingsDB.history.lastSessions
+    if sessions then sessions[characterKey] = nil end
+    return true
+end
+
 function Database.SaveCharacter(seasonKey, data)
     if not Database.IsStorageReady() then return false end
     if not Database.IsValidSeasonKey(seasonKey) or type(data) ~= "table" then return false end
@@ -637,6 +730,10 @@ function Database.SaveCharacter(seasonKey, data)
     local key = Utils.CharKey(data.name, data.realm)
     local season = Database.EnsureSeason(seasonKey)
     if not season then return false end
+    local destination = season.characters[key]
+    if destination and destination.seasonKey ~= seasonKey then return false end
+    if destination and data.guid and destination.guid and destination.guid ~= data.guid then return false end
+    if data.guid and not Database.ReconcileCharacterIdentity(data.name, data.realm, data.guid) then return false end
     local existing = season.characters[key]
     data.seasonKey = seasonKey
     if existing and existing.seasonKey ~= seasonKey then return false end
@@ -644,6 +741,7 @@ function Database.SaveCharacter(seasonKey, data)
     if existing then
         NormalizeCharacterSpecData(existing)
         -- Merge: keep existing specRatings, update current spec and global ratings
+        existing.guid = data.guid or existing.guid
         existing.classFilename = data.classFilename
         existing.classID = data.classID
         existing.level = data.level

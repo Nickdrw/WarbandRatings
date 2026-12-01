@@ -40,6 +40,12 @@ Crests
 
 While a rated season is active, the addon records and updates that character’s rating data automatically. Between seasons, the final table ratings and PvP match history stay frozen so offseason games cannot alter the completed season. The season toolbar shows the current state and changes Statistics to Rewind when a season ends.
 
+Character GUIDs are saved on login so later name changes update the existing entry, preserving ratings and match history across seasons. Log into each character after updating to enable this tracking before a future rename.
+
+For duplicates created before GUID tracking, the addon can suggest a possible rename when several progression records agree. A review appears after login outside combat and PvP instances. Choose **Merge** only if both names belong to the same character, **Later** to defer until another login, or **Not the same** to dismiss that suggestion. You can reopen a matching suggestion with `/wpc merge Oldname-Realm`. Merging preserves the newer values, missing specializations, and distinct recorded matches separately in each season; cumulative totals are not added. The most recent merge retains a backup of both original entries in saved data. Conflicting character IDs and history that cannot be safely combined are rejected without changing either entry.
+
+For old duplicates created before GUID tracking, use `/wpc remove Oldname-Realm` (or `/wr remove Oldname-Realm`). Use the exact saved name and realm, including capitalization, without spaces. This deletes that entry's saved data and history from every season; the logged-in character cannot be removed.
+
 ## Goal
 
 The purpose of Warband PvP Companion is simple: make it easy to track all your characters’ ratings and PvP progress without having to log in and out repeatedly or rely on external tools.

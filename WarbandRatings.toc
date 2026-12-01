@@ -14,6 +14,7 @@ Utils.lua
 Season.lua
 Database.lua
 History.lua
+CharacterIdentity.lua
 DataProvider.lua
 DataCollection.lua
 HelperPanel.lua

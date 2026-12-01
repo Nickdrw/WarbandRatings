@@ -264,6 +264,7 @@ local backfilledCharacter, backfilledSeasonKey = DataCollection.CollectPreseason
 assert(backfilledSeasonKey == "pvp-41", "preseason API data was bound to the wrong season")
 assert(backfilledCharacter and backfilledCharacter.seasonKey == "pvp-41",
     "preseason API data did not create a previous-season character")
+assert(backfilledCharacter.guid == "Player-1", "preseason collection must store the character GUID")
 assert(backfilledCharacter.ratings.arena3v3 == 1964,
     "preseason API rating was not saved in the previous season")
 assert(backfilledCharacter.pvpStats.arena3v3.ownerCharacterKey == "Tester-Realm",
@@ -333,6 +334,7 @@ assert(recordCount == 2, "first completed lobby was not recorded")
 assert(recorded[11] == 1, "first completed lobby did not use its season game counter")
 
 local testerData = DataCollection.CollectCurrentCharacter()
+assert(testerData.guid == "Player-1", "current-season collection must store the character GUID")
 assert(testerData.seasonKey == "pvp-42", "collected character data was not bound to its season")
 assert(testerData.pvpStats.arena3v3.ownerCharacterKey == "Tester-Realm",
     "fresh global statistics were not bound to their character")

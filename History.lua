@@ -1143,6 +1143,76 @@ local function NormalizeResult(result)
     return -1
 end
 
+-- A confirmed rename may leave two partial copies of a season's history.
+-- Work on copies so an unmergeable compacted season cannot partially apply.
+function History.MergeRenameSeries(older, newer)
+    if not older then return DeepCopy(newer) end
+    if not newer then return DeepCopy(older) end
+    local oldPoints, newPoints = older.points or {}, newer.points or {}
+    local oldSummaryOnly = older.summary and #oldPoints == 0
+    local newSummaryOnly = newer.summary and #newPoints == 0
+    if oldSummaryOnly or newSummaryOnly then
+        local a, b = older.summary or BuildSummary(oldPoints), newer.summary or BuildSummary(newPoints)
+        if not a then return DeepCopy(newer) end
+        if not b then return DeepCopy(older) end
+        -- Without raw matches, overlapping summaries cannot safely be added.
+        local equal = true
+        for key, value in pairs(a) do
+            if key ~= "generatedAt" and b[key] ~= value then equal = false end
+        end
+        for key, value in pairs(b) do
+            if key ~= "generatedAt" and a[key] ~= value then equal = false end
+        end
+        if equal then
+            return DeepCopy(newSummaryOnly and older or newer)
+        end
+        return nil, "An older season has overlapping summaries without enough match history to merge safely."
+    end
+
+    local result, points, byMatch, byTime = DeepCopy(newer), {}, {}, {}
+    for _, series in ipairs({ older, newer }) do
+        for _, point in ipairs(series.points or {}) do
+            local sequence = tonumber(point[FIELD_MATCH_SEQUENCE]) or 0
+            local timeKey = table.concat({ point[FIELD_TIME] or 0, point[FIELD_RATING] or 0, point[FIELD_SPEC_ID] or 0 }, ":")
+            local existing = sequence > 0 and byMatch[sequence] or nil
+            local sameTime = byTime[timeKey]
+            if not existing and sameTime and (sequence <= 0 or (tonumber(sameTime[FIELD_MATCH_SEQUENCE]) or 0) <= 0) then
+                existing = sameTime
+            end
+            if existing then
+                local firstTime = math.min(existing[FIELD_TIME], point[FIELD_TIME])
+                local knownSequence = existing[FIELD_MATCH_SEQUENCE]
+                local mmr, postmatch, mmrSource = existing[FIELD_MMR], existing[FIELD_MMR_IS_POSTMATCH], existing[FIELD_MMR_SOURCE]
+                local resultValue = existing[FIELD_RESULT]
+                for field, value in pairs(point) do existing[field] = value end
+                existing[FIELD_TIME] = firstTime
+                if sequence <= 0 then existing[FIELD_MATCH_SEQUENCE] = knownSequence end
+                if (tonumber(point[FIELD_MMR]) or 0) <= 0
+                    or (postmatch and not point[FIELD_MMR_IS_POSTMATCH])
+                then
+                    existing[FIELD_MMR], existing[FIELD_MMR_IS_POSTMATCH], existing[FIELD_MMR_SOURCE] = mmr, postmatch, mmrSource
+                end
+                if NormalizeResult(point[FIELD_RESULT]) == -1 then existing[FIELD_RESULT] = resultValue end
+            else
+                existing = DeepCopy(point)
+                points[#points + 1] = existing
+            end
+            byTime[timeKey] = existing
+            if sequence > 0 then byMatch[sequence] = existing end
+        end
+    end
+    table.sort(points, function(a, b)
+        if a[FIELD_TIME] ~= b[FIELD_TIME] then return a[FIELD_TIME] < b[FIELD_TIME] end
+        return (tonumber(a[FIELD_MATCH_SEQUENCE]) or 0) < (tonumber(b[FIELD_MATCH_SEQUENCE]) or 0)
+    end)
+    RecalculatePointDeltas(points)
+    result.points = points
+    result.archived = older.archived or newer.archived or false
+    result.summary = result.archived and BuildSummary(points) or nil
+    if result.archived then result.rawPointsRetained = true end
+    return result
+end
+
 local function NormalizeMatchSequence(matchSequence)
     matchSequence = tonumber(matchSequence)
     if matchSequence and matchSequence > 0 then

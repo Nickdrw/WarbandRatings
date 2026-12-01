@@ -151,6 +151,7 @@ Files load in `.toc` order. Each file receives the addon namespace via `local _,
 | `Season.lua` | `ns.Season` | Expansion/season catalog, build-to-content-season resolution, seasonal crest metadata, and feature availability. |
 | `Database.lua` | `ns.Database` | Column definitions, SavedVariables initialization/migration, settings, character saves, filtering, visible-column selection. |
 | `History.lua` | `ns.History` | PvP history storage, season detection, archived summaries, duplicate-window handling, SavedVariables size trimming. |
+| `CharacterIdentity.lua` | `ns.CharacterIdentity` | Conservative rename suggestions, player-confirmed seasonal merges, persistent dismissals, and the merge review dialog. |
 | `DataProvider.lua` | `ns.DataProvider` | Development-only fake data generator retained in source. `USE_FAKE_DATA` is false and normal UI/Core paths do not depend on it. |
 | `DataCollection.lua` | `ns.DataCollection` | Reads WoW APIs for current character ratings, currencies, stats, active PvP context, last-match MMR, and history recording. |
 | `HelperPanel.lua` | `ns.HelperPanel` | Shared themed shell, border, color, and pixel-snapping helpers for floating helper panels. |
@@ -178,12 +179,19 @@ WarbandRatingsDB = {
 
 Schema 2 stores each character exactly once per season. On the first login after upgrading, the addon builds and validates this structure before replacing the legacy live/snapshot layout. The former `characters` and `history` tables are retained under `legacySchemaBackup` for one release; collection is disabled if migration validation fails.
 
+Character records retain `Name-Realm` display keys and also save the player GUID. `Database.Init` stamps existing records for the logged-in character; later logins reconcile a matching GUID under a new name across all seasons, including PvP statistics ownership and saved graph sessions. A historical namesake with a different GUID remains bound to its own season and does not block current-season collection. A conflicting identity in the season being saved, or an occupied destination needed for a GUID-based rename, is rejected without overwriting either character. Unwanted entries can also be removed explicitly through `/wpc remove Name-Realm`, which removes the entry and its saved session from all seasons while protecting the logged-in character.
+
+`CharacterIdentity` also proposes merging pre-GUID duplicates into the logged-in character. A matching class and realm are required; different saved GUIDs or contradictory trusted seasonal counters veto a pair. Evidence requires either the same GUID, at least two identical recorded matches in a shared season, or multiple nonzero bracket rating/MMR fingerprints plus consistent lifetime HKs and advancing seasonal counters. Class, realm, names, and zero ratings alone never trigger a suggestion. Suggestions do not modify character records; `Not the same` persists under `settings.dismissedCharacterRenames[guid][oldKey]`, and `Later` suppresses that pair for the login. `/wpc merge [Name-Realm]` reopens matching suggestions, including dismissed pairs.
+
+Confirmation rechecks identity and stages each season before applying any changes. The newer snapshot supplies current currencies and ratings; missing specs and fields are retained, verified cumulative PvP counters and same-achievement title progress use maxima, and only matching statistics owner keys are rewritten. `History.MergeRenameSeries` deduplicates per-bracket/per-spec match sequences (or timestamp/rating/spec when no sequence exists), retains confirmed MMR over pending samples, recalculates deltas, and rebuilds archived summaries from raw points. Identical compacted summaries are retained once; differing summary-only histories are rejected because their overlap cannot be resolved safely. The single `characterMergeBackup` retains deep copies of both original entries per affected season and their saved sessions. Other characters and season metadata remain untouched. The live SavedVariables file is written by WoW's normal save lifecycle.
+
 ### Character Records
 
 ```lua
 WarbandRatingsDB.seasons["pvp-42"].characters["Name-Realm"] = {
     name = "Name",
     realm = "Realm",
+    guid = "Player-1234-00000001",
     classFilename = "WARRIOR",
     classID = 1,
     level = 80,

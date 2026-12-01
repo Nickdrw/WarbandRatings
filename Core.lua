@@ -106,6 +106,7 @@ end
 local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("PLAYER_LOGIN")
 eventFrame:RegisterEvent("PLAYER_LOGOUT")
+eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 eventFrame:RegisterEvent("CRITERIA_UPDATE")
 eventFrame:RegisterEvent("PVP_RATED_STATS_UPDATE")
@@ -193,6 +194,10 @@ local function ShowPreseasonRewindNotice()
     end
 end
 
+local function CheckCharacterRename()
+    if ns.CharacterIdentity then ns.CharacterIdentity.CheckForRename() end
+end
+
 local function IsPVPMatchActive()
     if not C_PvP or not C_PvP.GetActiveMatchState then return false end
 
@@ -246,6 +251,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
             DataCollection.ScanWarbandBankHeliotrope()
             CallUI("RefreshTable")
             ShowPreseasonRewindNotice()
+            CheckCharacterRename()
         end)
 
         CallUI("AttachGroupFinderButtons")
@@ -258,6 +264,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
 
     elseif event == "PLAYER_LOGOUT" then
         CallUI("FinishHistorySession")
+
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        CheckCharacterRename()
 
     elseif event == "PLAYER_ENTERING_WORLD" then
         if not historySessionInitialized then
@@ -278,6 +287,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
             C_Timer.After(1, function()
                 if not databaseReady then return end
                 TryCollectLastMatchMMRWithRetries(true)
+                CheckCharacterRename()
             end)
         end
 
@@ -295,6 +305,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
             CollectPreseasonCharacter()
             CallUI("RefreshTable")
             ShowPreseasonRewindNotice()
+            CheckCharacterRename()
         end)
 
         TryCollectLastMatchMMRWithRetries(true)
@@ -368,6 +379,39 @@ SlashCmdList["WARBANDRATINGS"] = function(msg)
     command = command and command:lower() or ""
     if command == "api" or command == "diag" or command == "debug" then
         DumpSeasonApiDiagnostics()
+        return
+    end
+    if command == "remove" then
+        if not databaseReady then
+            ChatMessage("Saved character data is unavailable.")
+            return
+        end
+        local characterKey = msg:match("^%s*%S+%s+(%S+)%s*$")
+        if not characterKey then
+            ChatMessage("Usage: /wpc remove Name-Realm. Deletes that character's saved data and history from all seasons.")
+            return
+        end
+        local removed, reason = Database.RemoveCharacter(characterKey)
+        if removed then
+            CallUI("RefreshTable")
+            CallUI("RefreshHistoryGraph")
+            ChatMessage("Removed " .. characterKey .. " and its history from all seasons.")
+        else
+            ChatMessage(reason)
+        end
+        return
+    end
+    if command == "merge" then
+        local sourceKey = msg:match("^%s*%S+%s+(%S+)%s*$")
+        if not sourceKey and not msg:match("^%s*%S+%s*$") then
+            ChatMessage("Usage: /wpc merge Oldname-Realm. Opens a review; nothing is merged until you confirm.")
+            return
+        end
+        if not databaseReady then
+            ChatMessage("Saved character data is unavailable.")
+        elseif not ns.CharacterIdentity or not ns.CharacterIdentity.CheckForRename(true, sourceKey) then
+            ChatMessage("No matching rename to review. Use /wpc merge Oldname-Realm outside combat or PvP instances.")
+        end
         return
     end
     CallUI("Toggle")
