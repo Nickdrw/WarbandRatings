@@ -855,7 +855,7 @@ function Database.GetItemWarbandSummary(itemID)
     return total, entries
 end
 
-function Database.SaveLastMMR(seasonKey, name, realm, specID, bracketIndex, mmr, mmrDelta)
+function Database.SaveLastMMR(seasonKey, name, realm, specID, bracketIndex, mmr, mmrDelta, guid)
     if not Database.IsStorageReady() then return false end
     if not Database.IsValidSeasonKey(seasonKey) then return false end
     mmr = tonumber(mmr)
@@ -869,6 +869,7 @@ function Database.SaveLastMMR(seasonKey, name, realm, specID, bracketIndex, mmr,
     local existing = Database.GetSeasonCharacters(seasonKey)[key]
     if not existing then return false end
     if existing.seasonKey ~= seasonKey then return false end
+    if guid and existing.guid and existing.guid ~= guid then return false end
 
     if Database.IsSpecColumn(col) then
         specID = tonumber(specID)

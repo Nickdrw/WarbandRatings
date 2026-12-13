@@ -1,6 +1,6 @@
 -- luacheck: globals time date CreateFrame UIParent UISpecialFrames GameTooltip tinsert
 -- luacheck: globals GetCursorPosition
--- luacheck: globals UnitName GetNormalizedRealmName GetRealmName
+-- luacheck: globals UnitName UnitGUID GetNormalizedRealmName GetRealmName
 
 local now = os.time({ year = 2026, month = 10, day = 6, hour = 15 })
 time = function(parts) return parts and os.time(parts) or now end
@@ -425,5 +425,34 @@ assert(#altNS.UI.GraphScope.GetPoints(specPoints, "session", now, "Tester-Realm"
     "a fresh addon instance on another character should read the saved session from shared history")
 assert(altNS.UI.GraphScope.GetSessionRange(now, "Missing-Realm") == nil,
     "a character without saved metadata should have no session range")
+
+-- Overnight session metadata belongs to the player GUID, even when a season
+-- still has a different character under the player's reused name.
+UnitName = function() return "Tester" end
+UnitGUID = function() return "Player-current" end
+local characterKey = "Tester-Realm"
+local afterMidnight = { overnightMidnight + 1200, 1600 }
+local priorNamesakePoint = { overnightMidnight + 1500, 1600 }
+local activeCharacter = { guid = "Player-former", series = { global = { arena2v2 = { points = { afterMidnight } } } } }
+local priorNamesake = { guid = "Player-former", series = { global = { arena2v2 = { points = { priorNamesakePoint } } } } }
+local seasonCharacters = { ["pvp-42"] = { [characterKey] = activeCharacter }, ["pvp-41"] = { [characterKey] = priorNamesake } }
+ns.Database.GetCurrentCharacters = function() return seasonCharacters["pvp-42"] end
+ns.History.GetAvailableSeasonKeys = function() return { "pvp-42", "pvp-41" } end
+ns.History.GetSeasonCharacters = function(seasonKey) return seasonCharacters[seasonKey] end
+local originalSession = { startTime = overnightMidnight - 300, endTime = overnightMidnight + 600 }
+savedSessions[characterKey] = originalSession
+characterSettings.historyGraphSessionStart = originalSession.startTime
+now = overnightMidnight + 1800
+UI.StartHistorySession(true)
+UI.FinishHistorySession()
+assert(afterMidnight.playDay == nil and priorNamesakePoint.playDay == nil
+    and savedSessions[characterKey] == originalSession and UI.GraphScope.lastSession == nil,
+    "an occupied current-season slot must keep the original owner's matches and saved session untouched")
+activeCharacter.guid = "Player-current"
+UI.StartHistorySession(true)
+UI.FinishHistorySession()
+assert(afterMidnight.playDay == "2026-10-06" and priorNamesakePoint.playDay == nil
+    and savedSessions[characterKey].endTime == afterMidnight[1],
+    "the current owner may save its own overnight session and must ignore a historical namesake")
 
 print("graph scope tests passed")

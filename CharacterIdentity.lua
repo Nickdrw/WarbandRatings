@@ -42,35 +42,45 @@ local function CanReview()
     return not (inInstance and (instanceType == "arena" or instanceType == "pvp"))
 end
 
-local function GetPair(sourceKey, targetKey, guid)
+local function KnownClass(character)
+    local class = character and character.classFilename
+    if class and class ~= "" then return class end
+end
+
+local function GetPair(sourceKey, targetKey, realm, guid)
     if not Database.IsStorageReady() or not sourceKey or sourceKey == targetKey then return nil end
     local pair = {}
+    local targetFound = false
+    local targetClass = UnitClass and select(2, UnitClass("player"))
     for seasonKey, season in pairs(WarbandRatingsDB.seasons or {}) do
-        local characters = Database.GetSeasonCharacters(seasonKey)
-        -- Refuse inconsistent season bindings, rather than hiding them in a merge.
-        if next(season.characters or {}) and next(characters) == nil then return nil end
+        local characters = season.characters or {}
         local source, target = characters[sourceKey], characters[targetKey]
-        for _, character in pairs({ source = source, target = target }) do
-            if character.guid and character.guid ~= guid then return nil end
-        end
+        local targetMatches = target and (not target.guid or target.guid == guid)
         if source then
-            local _, _, realm = CurrentIdentity()
-            if source.realm ~= realm then return nil end
-            if not source.classFilename or source.classFilename == "" then return nil end
+            if not Database.GetSeasonCharacters(seasonKey)[sourceKey] then return nil end
+            if source.realm ~= realm or (source.guid and source.guid ~= guid) then return nil end
+            if target and not targetMatches then return nil end
             pair[#pair + 1] = { seasonKey = seasonKey, source = source, target = target }
         end
+        -- A namesake in a season we won't merge cannot establish the target's class.
+        if targetMatches and (source or Database.GetSeasonCharacters(seasonKey)[targetKey]) then
+            targetFound = true
+            local class = KnownClass(target)
+            if class and (source or target.guid == guid) then
+                if targetClass and targetClass ~= class then return nil end
+                targetClass = class
+            end
+        end
     end
-    if #pair == 0 then return nil end
-    local targetClass
-    for _, season in pairs(WarbandRatingsDB.seasons or {}) do
-        local target = season.characters and season.characters[targetKey]
-        if target then targetClass = target.classFilename break end
-    end
-    if not targetClass then return nil end
+    if not targetFound or not targetClass then return nil end
+
+    local sourceVerified = false
     for _, entry in ipairs(pair) do
-        if entry.source.classFilename ~= targetClass then return nil end
+        local class = KnownClass(entry.source)
+        if class and class ~= targetClass then return nil end
+        if class == targetClass or entry.source.guid == guid then sourceVerified = true end
     end
-    return pair
+    if sourceVerified then return pair, targetClass end
 end
 
 local function ForEachBracket(character, callback)
@@ -118,11 +128,15 @@ end
 
 local function Evidence(source, target, sourceKey, targetKey)
     if (tonumber(source.lastUpdated) or 0) > (tonumber(target.lastUpdated) or 0) then return nil end
-    local fingerprints, progressed, contradiction = 0, false, false
+    local oldHK, newHK = tonumber(source.ratings and source.ratings.hk) or 0, tonumber(target.ratings and target.ratings.hk) or 0
+    local fingerprints, progressed, contradiction, continuingHistory = 0, false, false, false
     ForEachBracket(source, function(key, specID, oldStats, oldRating, oldMMR)
         local newStats = BracketStats(target, key, specID)
         if not History.IsPVPStatsTrusted(oldStats, sourceKey, specID)
             or not History.IsPVPStatsTrusted(newStats, targetKey, specID) then return end
+        if not continuingHistory and oldHK > 0 and oldHK == newHK then
+            continuingHistory = History.HasContinuingMatchHistory(source, target, key, specID, oldStats.seasonPlayed, newStats.seasonPlayed)
+        end
         for _, field in ipairs({ "seasonPlayed", "seasonWon", "roundsSeasonPlayed", "roundsSeasonWon" }) do
             if oldStats[field] ~= nil and newStats[field] ~= nil then
                 local old, new = tonumber(oldStats[field]) or 0, tonumber(newStats[field]) or 0
@@ -143,20 +157,26 @@ local function Evidence(source, target, sourceKey, targetKey)
     end)
     if contradiction then return nil, true end
     local overlap = MatchingPoints(source, target)
-    local oldHK, newHK = tonumber(source.ratings and source.ratings.hk) or 0, tonumber(target.ratings and target.ratings.hk) or 0
     local lifetimeConsistent = oldHK > 0 and newHK >= oldHK
     local sameGUID = source.guid and source.guid == target.guid
-    if not sameGUID and overlap < 2 and not (fingerprints >= 2 and progressed and lifetimeConsistent) then return nil end
-    local reasons = { "Same class and realm" }
-    if sameGUID then reasons[#reasons + 1] = "Matching character ID" end
-    if overlap > 0 then reasons[#reasons + 1] = overlap .. " identical recorded matches" end
-    if fingerprints > 0 then reasons[#reasons + 1] = fingerprints .. " matching bracket rating/MMR records" end
-    if progressed then reasons[#reasons + 1] = "Seasonal game totals continue from the old entry" end
-    return { reasons = reasons, score = (sameGUID and 1000 or 0) + math.min(overlap, 100) + fingerprints * 3 }
+    if not sameGUID and overlap < 2 and not continuingHistory and not (fingerprints >= 2 and progressed and lifetimeConsistent) then
+        return nil
+    end
+    local reason
+    if sameGUID then
+        reason = "Both entries have the same character ID."
+    elseif overlap >= 2 then
+        reason = "Both entries share recorded matches."
+    elseif continuingHistory then
+        reason = "Recorded matches continue under the current name."
+    else
+        reason = "Ratings match across multiple PvP brackets."
+    end
+    return { reason = reason, score = (sameGUID and 1000 or 0) + math.min(overlap, 100) + fingerprints * 3 + (continuingHistory and 2 or 0) }
 end
 
 function Identity.GetCandidates(includeDismissed)
-    local targetKey, _, _, guid = CurrentIdentity()
+    local targetKey, _, realm, guid = CurrentIdentity()
     if not targetKey or not Database.IsStorageReady() then return {} end
     local dismissed = Database.GetSettings().dismissedCharacterRenames
     dismissed = type(dismissed) == "table" and dismissed[guid] or nil
@@ -166,7 +186,7 @@ function Identity.GetCandidates(includeDismissed)
     end
     for sourceKey in pairs(keys) do
         if includeDismissed or not (type(dismissed) == "table" and dismissed[sourceKey]) then
-            local pair = GetPair(sourceKey, targetKey, guid)
+            local pair, targetClass = GetPair(sourceKey, targetKey, realm, guid)
             local best, rejected
             for _, entry in ipairs(pair or {}) do
                 if entry.target then
@@ -177,7 +197,7 @@ function Identity.GetCandidates(includeDismissed)
             end
             if best and not rejected then
                 best.sourceKey, best.targetKey, best.guid = sourceKey, targetKey, guid
-                best.seasons = #pair
+                best.classFilename = targetClass
                 candidates[#candidates + 1] = best
             end
         end
@@ -293,12 +313,13 @@ function Identity.Merge(sourceKey, expectedTargetKey, expectedGUID)
     if not targetKey or targetKey ~= expectedTargetKey or guid ~= expectedGUID then
         return false, "The logged-in character changed. Review the merge again."
     end
-    local pair = GetPair(sourceKey, targetKey, guid)
+    local pair, targetClass = GetPair(sourceKey, targetKey, realm, guid)
     if not pair then return false, "The entries no longer match, or have conflicting character IDs." end
     local staged, backup = {}, { sourceKey = sourceKey, targetKey = targetKey, guid = guid, createdAt = time(), seasons = {} }
     for _, entry in ipairs(pair) do
         local merged, reason = MergeCharacter(entry.source, entry.target, sourceKey, targetKey, name, realm, guid)
         if not merged then return false, reason end
+        merged.classFilename = targetClass
         staged[entry.seasonKey] = merged
         backup.seasons[entry.seasonKey] = { source = Copy(entry.source), target = Copy(entry.target) }
     end
@@ -464,16 +485,13 @@ function Identity.Review(candidate)
     local titleColor = theme and theme.title or { 0.970, 0.820, 0.450 }
     local mutedColor = theme and theme.muted or { 0.560, 0.600, 0.650 }
     local classColor = { 1, 1, 1 }
-    for _, season in pairs(WarbandRatingsDB.seasons or {}) do
-        local character = season.characters and season.characters[candidate.targetKey]
-        if character and character.classFilename and Utils.GetClassColor then
-            classColor = { Utils.GetClassColor(character.classFilename) }
-            break
-        end
+    if candidate.classFilename and Utils.GetClassColor then
+        classColor = { Utils.GetClassColor(candidate.classFilename) }
     end
     local text = ColoredText("Possible character rename", titleColor)
         .. "\n\n" .. ColoredText("Old name", mutedColor) .. "\n" .. ColoredText(candidate.sourceKey, classColor)
         .. "\n\n" .. ColoredText("Current name", mutedColor) .. "\n" .. ColoredText(candidate.targetKey, classColor)
+        .. (candidate.reason and "\n\n" .. candidate.reason or "")
         .. "\n\nAre these the same character?"
         .. "\nProgression and history will be kept."
     local dialog = StaticPopup_Show(POPUP_KEY, text, nil, candidate)
@@ -486,12 +504,30 @@ function Identity.Review(candidate)
     return dialog ~= nil
 end
 
-function Identity.CheckForRename(force, sourceKey)
+function Identity.ReviewNamedMerge(sourceKey)
+    if not Database.IsStorageReady() then return false, "Saved character data is unavailable." end
+    if not CanReview() then return false, "Review the merge outside combat and PvP instances." end
+    if popupOpen then return false, "Close the open rename review before starting another." end
+    if type(sourceKey) ~= "string" or not sourceKey:match("^[^%s-]+%-%S+$") then
+        return false, "Use /wpc merge Oldname-Realm with the exact spelling from the ratings list."
+    end
+
+    local targetKey, _, realm, guid = CurrentIdentity()
+    if not targetKey then return false, "Log into the renamed character before reviewing a merge." end
+    if sourceKey == targetKey then return false, "Enter the old Name-Realm instead of your current name." end
+    local pair, targetClass = GetPair(sourceKey, targetKey, realm, guid)
+    if not pair then
+        return false, "Cannot review that pair. Check the exact old Name-Realm and log into the renamed character."
+    end
+
+    if Identity.Review({ sourceKey = sourceKey, targetKey = targetKey, guid = guid, classFilename = targetClass }) then return true end
+    return false, "The merge review could not open. Close other dialogs and try again."
+end
+
+function Identity.CheckForRename(force)
     if not CanReview() or popupOpen then return false end
     for _, candidate in ipairs(Identity.GetCandidates(force)) do
-        if (not sourceKey or sourceKey == candidate.sourceKey)
-            and (force or not shownPairs[candidate.sourceKey .. ":" .. candidate.guid])
-        then
+        if force or not shownPairs[candidate.sourceKey .. ":" .. candidate.guid] then
             return Identity.Review(candidate)
         end
     end

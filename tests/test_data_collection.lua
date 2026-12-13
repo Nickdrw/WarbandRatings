@@ -18,6 +18,7 @@ local roundsWeeklyWon = 0
 local currentName = "Tester"
 local currentRealm = "Realm"
 local currentSpecID = 71
+local playerGUID = "Player-1"
 local contentSeasonKey = "pvp-42"
 local scoreInfo = {
     faction = 0,
@@ -44,7 +45,7 @@ GetSpecializationInfo = function() return currentSpecID end
 UnitClass = function() return "Warrior", "WARRIOR", 1 end
 UnitLevel = function() return 90 end
 GetMaxLevelForPlayerExpansion = function() return 90 end
-UnitGUID = function() return "Player-1" end
+UnitGUID = function() return playerGUID end
 RequestRatedInfo = function() end
 GetPersonalRatedInfo = function()
     return rating, seasonBest, weeklyBest, seasonPlayed, 0, weeklyPlayed, weeklyWon, 0, 0, 0, 0,
@@ -115,7 +116,8 @@ local ns = {
             WarbandRatingsDB.seasons[seasonKey].characters[data.name .. "-" .. data.realm] = data
             return true
         end,
-        SaveLastMMR = function(_, _, _, _, bracketIndex, mmr, mmrDelta)
+        SaveLastMMR = function(_, _, _, _, bracketIndex, mmr, mmrDelta, guid)
+            assert(guid == "Player-1", "direct MMR writes must carry the active player's GUID")
             savedMMRBracket = bracketIndex
             savedMMR = mmr
             savedMMRDelta = mmrDelta
@@ -128,14 +130,16 @@ local ns = {
             return true
         end,
         RecordDiagnostic = function() end,
-        EnrichPendingMMR = function(_, _, _, _, _, mmr, matchSequence)
+        EnrichPendingMMR = function(_, _, _, _, _, mmr, matchSequence, guid)
+            assert(guid == "Player-1", "pending match MMR enrichment must carry the active player's GUID")
             enriched = {
                 mmr = mmr,
                 matchSequence = matchSequence,
             }
             return true
         end,
-        EnrichMatchPostMMR = function(_, _, _, _, bracketIndex, mmr, matchSequence)
+        EnrichMatchPostMMR = function(_, _, _, _, bracketIndex, mmr, matchSequence, guid)
+            assert(guid == "Player-1", "postmatch MMR enrichment must carry the active player's GUID")
             postmatchEnriched = {
                 bracketIndex = bracketIndex,
                 mmr = mmr,
@@ -146,6 +150,7 @@ local ns = {
         RecordMatch = function(...)
             recordCount = recordCount + 1
             recorded = { ... }
+            assert(recorded[13] == "Player-1", "match history writes must carry the active player's GUID")
             return true
         end,
     },
@@ -573,6 +578,13 @@ DataCollection.UpdateActivePVPContext()
 assert(DataCollection.BeginRatedMatch(true), "zero-based 3v3 bracket did not start match tracking")
 assert(DataCollection.CaptureActiveMatchMMR())
 assert(savedMMRBracket == 2, "zero-based 3v3 bracket was not normalized for MMR storage")
+local formerMatch = DataCollection.GetActiveMatchGeneration()
+playerGUID = "Player-2"
+savedMMR = nil
+assert(not DataCollection.CaptureActiveMatchMMR(formerMatch) and savedMMR == nil
+        and DataCollection.GetActiveMatchGeneration() == nil,
+    "an in-flight match must be dropped when a different GUID appears under the same name")
+playerGUID = "Player-1"
 
 local currentCharacter = WarbandRatingsDB.seasons["pvp-42"].characters["Tester-Realm"]
 currentCharacter.ratings.arena3v3 = 1800

@@ -407,10 +407,13 @@ SlashCmdList["WARBANDRATINGS"] = function(msg)
             ChatMessage("Usage: /wpc merge Oldname-Realm. Opens a review; nothing is merged until you confirm.")
             return
         end
-        if not databaseReady then
+        if not databaseReady or not ns.CharacterIdentity then
             ChatMessage("Saved character data is unavailable.")
-        elseif not ns.CharacterIdentity or not ns.CharacterIdentity.CheckForRename(true, sourceKey) then
-            ChatMessage("No matching rename to review. Use /wpc merge Oldname-Realm outside combat or PvP instances.")
+        elseif sourceKey then
+            local opened, reason = ns.CharacterIdentity.ReviewNamedMerge(sourceKey)
+            if not opened then ChatMessage(reason) end
+        elseif not ns.CharacterIdentity.CheckForRename(true) then
+            ChatMessage("No rename suggestion is available. To review a specific entry, use /wpc merge Oldname-Realm outside combat and PvP instances.")
         end
         return
     end

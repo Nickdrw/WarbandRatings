@@ -1004,6 +1004,35 @@ local function GetSeries(charData, colKey, specID)
     return allSeries.global and allSeries.global[colKey]
 end
 
+local function HasIncreasingMatchSequences(points)
+    local lastSequence = 0
+    for _, point in ipairs(points) do
+        local sequence = tonumber(point[FIELD_MATCH_SEQUENCE]) or 0
+        if sequence > 0 then
+            if sequence <= lastSequence then return false end
+            lastSequence = sequence
+        end
+    end
+    return true
+end
+
+function History.HasContinuingMatchHistory(source, target, colKey, specID, sourcePlayed, targetPlayed)
+    local oldSeries, newSeries = GetSeries(source, colKey, specID), GetSeries(target, colKey, specID)
+    local oldPoints, newPoints = oldSeries and oldSeries.points, newSeries and newSeries.points
+    if not oldPoints or not newPoints or #oldPoints < 2 or #newPoints < 2 then return false end
+
+    local oldLast, newFirst, newLast = oldPoints[#oldPoints], newPoints[1], newPoints[#newPoints]
+    local oldPlayed, newPlayed = tonumber(sourcePlayed) or 0, tonumber(targetPlayed) or 0
+    local firstGame, lastGame = tonumber(newFirst[FIELD_MATCH_SEQUENCE]) or 0, tonumber(newLast[FIELD_MATCH_SEQUENCE]) or 0
+    local oldEnd, newStart = tonumber(oldLast[FIELD_TIME]) or 0, tonumber(newFirst[FIELD_TIME]) or 0
+    -- Match sequences are the bracket's cumulative season game count. A name
+    -- change can split the graph while those counters continue in WoW.
+    return oldPlayed > 0 and tonumber(oldLast[FIELD_MATCH_SEQUENCE]) == oldPlayed
+        and firstGame == oldPlayed + 1 and lastGame > firstGame and lastGame <= newPlayed
+        and oldEnd > 0 and newStart > math.max(oldEnd, tonumber(source.lastUpdated) or 0)
+        and HasIncreasingMatchSequences(oldPoints) and HasIncreasingMatchSequences(newPoints)
+end
+
 local function CopyMap(source)
     local copy = {}
     for key, value in pairs(source or {}) do
@@ -1175,6 +1204,13 @@ function History.MergeRenameSeries(older, newer)
             local sequence = tonumber(point[FIELD_MATCH_SEQUENCE]) or 0
             local timeKey = table.concat({ point[FIELD_TIME] or 0, point[FIELD_RATING] or 0, point[FIELD_SPEC_ID] or 0 }, ":")
             local existing = sequence > 0 and byMatch[sequence] or nil
+            if existing then
+                local previousTime = tonumber(existing[FIELD_TIME]) or 0
+                local matchTime = tonumber(point[FIELD_TIME]) or 0
+                if previousTime <= 0 or matchTime <= 0 or math.abs(previousTime - matchTime) > DUPLICATE_WINDOW_SECONDS then
+                    return nil, "The records disagree on when match " .. sequence .. " was played."
+                end
+            end
             local sameTime = byTime[timeKey]
             if not existing and sameTime and (sequence <= 0 or (tonumber(sameTime[FIELD_MATCH_SEQUENCE]) or 0) <= 0) then
                 existing = sameTime
@@ -1287,6 +1323,15 @@ local function UpdatePoint(
     end
 end
 
+local function GetHistoryCharacterForWrite(seasonKey, charKey, guid)
+    local season = WarbandRatingsDB.seasons and WarbandRatingsDB.seasons[seasonKey]
+    local character = season and season.characters and season.characters[charKey]
+    if character and (character.seasonKey ~= seasonKey or (guid and character.guid and character.guid ~= guid)) then
+        return nil, false
+    end
+    return character, true
+end
+
 function History.RecordMatch(
     seasonKey,
     name,
@@ -1299,10 +1344,14 @@ function History.RecordMatch(
     timestamp,
     mmrIsPostMatch,
     matchSequence,
-    mmrSource
+    mmrSource,
+    guid
 )
     if Database.IsStorageReady and not Database.IsStorageReady() then return false end
     if not Database.IsValidSeasonKey(seasonKey) then return false end
+    local charKey = Utils.CharKey(name, realm)
+    local _, canWrite = GetHistoryCharacterForWrite(seasonKey, charKey, guid)
+    if not canWrite then return false end
     local col = Database.GetPVPColumnByBracketIndex(bracketIndex)
     if not col then return false end
 
@@ -1325,11 +1374,11 @@ function History.RecordMatch(
     if not season then return false end
     local wasArchived = season.archived and true or false
 
-    local charKey = Utils.CharKey(name, realm)
     local charData = EnsureCharacterHistory(season, charKey)
     if not charData or charData.seasonKey ~= seasonKey then return false end
     charData.name = charData.name or name
     charData.realm = charData.realm or realm
+    charData.guid = charData.guid or guid
     local series = EnsureSeries(charData, col, specID)
     series.archived = false
     series.points = series.points or {}
@@ -1384,7 +1433,7 @@ function History.RecordMatch(
     return true
 end
 
-function History.EnrichPendingMMR(seasonKey, name, realm, specID, bracketIndex, mmr, matchSequence)
+function History.EnrichPendingMMR(seasonKey, name, realm, specID, bracketIndex, mmr, matchSequence, guid)
     if Database.IsStorageReady and not Database.IsStorageReady() then return false end
     if not Database.IsValidSeasonKey(seasonKey) then return false end
     mmr = GetPositiveNumber(mmr)
@@ -1394,10 +1443,7 @@ function History.EnrichPendingMMR(seasonKey, name, realm, specID, bracketIndex, 
     local col = Database.GetPVPColumnByBracketIndex(bracketIndex)
     if not col then return false end
 
-    EnsureRoot()
-    local season = WarbandRatingsDB.seasons[seasonKey]
-    local charData = season and season.characters and season.characters[Utils.CharKey(name, realm)]
-    if charData and charData.seasonKey ~= seasonKey then return false end
+    local charData = GetHistoryCharacterForWrite(seasonKey, Utils.CharKey(name, realm), guid)
     local series = charData and GetSeries(charData, col.key, specID)
     local points = series and series.points
     if not points then return false end
@@ -1414,7 +1460,7 @@ function History.EnrichPendingMMR(seasonKey, name, realm, specID, bracketIndex, 
     return true
 end
 
-function History.EnrichMatchPostMMR(seasonKey, name, realm, specID, bracketIndex, mmr, matchSequence)
+function History.EnrichMatchPostMMR(seasonKey, name, realm, specID, bracketIndex, mmr, matchSequence, guid)
     if Database.IsStorageReady and not Database.IsStorageReady() then return false end
     if not Database.IsValidSeasonKey(seasonKey) then return false end
     mmr = GetPositiveNumber(mmr)
@@ -1424,10 +1470,7 @@ function History.EnrichMatchPostMMR(seasonKey, name, realm, specID, bracketIndex
     local col = Database.GetPVPColumnByBracketIndex(bracketIndex)
     if not col then return false end
 
-    EnsureRoot()
-    local season = WarbandRatingsDB.seasons[seasonKey]
-    local charData = season and season.characters and season.characters[Utils.CharKey(name, realm)]
-    if charData and charData.seasonKey ~= seasonKey then return false end
+    local charData = GetHistoryCharacterForWrite(seasonKey, Utils.CharKey(name, realm), guid)
     local series = charData and GetSeries(charData, col.key, specID)
     local points = series and series.points
     if not points then return false end

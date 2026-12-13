@@ -943,9 +943,11 @@ end
 
 local function GetMatchContextMismatchReason(context)
     local name, realm = GetCurrentCharacterIdentity()
-    if context.name ~= name or context.realm ~= realm then
+    local guid = UnitGUID and UnitGUID("player")
+    if context.name ~= name or context.realm ~= realm or (context.guid and guid and context.guid ~= guid) then
         return "matchContextCharacterMismatch"
     end
+    context.guid = context.guid or guid
     if context.specID ~= GetCurrentSpecID() then
         return "matchContextSpecMismatch"
     end
@@ -1023,6 +1025,7 @@ function DataCollection.BeginRatedMatch(forceNew)
         seasonKey = seasonKey,
         name = name,
         realm = realm,
+        guid = UnitGUID and UnitGUID("player"),
         specID = specID,
         bracketIndex = bracketIndex,
         startedAt = time(),
@@ -1058,7 +1061,8 @@ function DataCollection.CaptureActiveMatchMMR(expectedGeneration)
                 context.specID,
                 context.bracketIndex,
                 enrichmentMMR,
-                context.preSeasonPlayed
+                context.preSeasonPlayed,
+                context.guid
             )
         end
     end
@@ -1091,7 +1095,8 @@ function DataCollection.CaptureActiveMatchMMR(expectedGeneration)
                 context.specID,
                 context.bracketIndex,
                 currentMMR,
-                mmrDelta
+                mmrDelta,
+                context.guid
             )
             if saved then
                 context.lastSavedMMR = currentMMR
@@ -1112,7 +1117,8 @@ function DataCollection.CaptureActiveMatchMMR(expectedGeneration)
                 context.specID,
                 context.bracketIndex,
                 context.postMMR,
-                context.recordedMatchSequence
+                context.recordedMatchSequence,
+                context.guid
             )
             if enriched and activeRatedMatch == context then
                 context.collectionFinalized = true
@@ -1237,7 +1243,8 @@ local function FinalizeRatedMatch(recordHistory, expectedGeneration)
             specID,
             bracketIndex,
             enrichmentMMR,
-            context.preSeasonPlayed
+            context.preSeasonPlayed,
+            context.guid
         )
     end
 
@@ -1248,7 +1255,7 @@ local function FinalizeRatedMatch(recordHistory, expectedGeneration)
         and verifiedPostMMR ~= context.preMMR
         and (verifiedPostMMR - context.preMMR)
     local savedMMR = currentMMR
-        and Database.SaveLastMMR(seasonKey, name, realm, specID, bracketIndex, currentMMR, mmrDelta)
+        and Database.SaveLastMMR(seasonKey, name, realm, specID, bracketIndex, currentMMR, mmrDelta, context.guid)
         or false
 
     if not recordHistory then
@@ -1276,7 +1283,8 @@ local function FinalizeRatedMatch(recordHistory, expectedGeneration)
         time(),
         postMatchMMR ~= nil,
         matchSequence,
-        postMatchMMR and "postmatch" or "pending"
+        postMatchMMR and "postmatch" or "pending",
+        context.guid
     )
     if recorded then
         if not postMatchMMR and History then

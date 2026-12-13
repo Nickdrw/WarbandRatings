@@ -22,7 +22,7 @@ DEFAULT_CHAT_FRAME = {
 
 local collections, bankScans, tableRefreshes, counterRefreshes = 0, 0, 0, 0
 local removedKey
-local renameChecks, forcedRename, renameKey = 0, nil, nil
+local renameChecks, forcedRename, namedMergeKey = 0, nil, nil
 local historySessions, finishedHistorySessions = 0, 0
 local resumeHistorySession
 local ns = {
@@ -37,9 +37,14 @@ local ns = {
     },
     History = { Init = function() return true end },
     CharacterIdentity = {
-        CheckForRename = function(force, key)
-            renameChecks, forcedRename, renameKey = renameChecks + 1, force, key
+        CheckForRename = function(force)
+            renameChecks, forcedRename = renameChecks + 1, force
             return true
+        end,
+        ReviewNamedMerge = function(key)
+            namedMergeKey = key
+            if key == "Oldname-Realm" then return true end
+            return false, "Cannot review that pair."
         end,
     },
     Season = {},
@@ -123,12 +128,18 @@ Event("PLAYER_REGEN_ENABLED")
 assert(renameChecks == previousRenameChecks + 1 and not forcedRename,
     "ending combat must retry deferred automatic rename suggestions")
 SlashCmdList.WARBANDRATINGS("merge Oldname-Realm")
-assert(forcedRename and renameKey == "Oldname-Realm", "merge must open a review of the exact requested entry")
+assert(namedMergeKey == "Oldname-Realm" and renameChecks == previousRenameChecks + 1,
+    "a named merge must review the exact requested entry without running detection")
+SlashCmdList.WARBANDRATINGS("merge Missing-Realm")
+assert(namedMergeKey == "Missing-Realm" and messages[#messages]:find("Cannot review that pair.", 1, true),
+    "a rejected named merge must print the review error")
+namedMergeKey = nil
 SlashCmdList.WARBANDRATINGS("merge")
-assert(forcedRename and renameKey == nil, "merge without a name must review available candidates")
+assert(forcedRename and namedMergeKey == nil and renameChecks == previousRenameChecks + 2,
+    "merge without a name must review available candidates")
 previousRenameChecks = renameChecks
 SlashCmdList.WARBANDRATINGS("merge Oldname-Realm extra")
-assert(renameChecks == previousRenameChecks and messages[#messages]:find("Usage:", 1, true),
+assert(namedMergeKey == nil and renameChecks == previousRenameChecks and messages[#messages]:find("Usage:", 1, true),
     "ambiguous merge arguments must not review an arbitrary candidate")
 
 SlashCmdList.WARBANDRATINGS("remove")
@@ -153,6 +164,7 @@ assert(removedKey == nil and messages[#messages]:find("unavailable", 1, true),
 previousRenameChecks = renameChecks
 SlashCmdList.WARBANDRATINGS("merge Oldname-Realm")
 Event("PLAYER_REGEN_ENABLED")
-assert(renameChecks == previousRenameChecks, "rename checks and merges must stop after a SavedVariables load failure")
+assert(namedMergeKey == nil and renameChecks == previousRenameChecks,
+    "rename checks and merges must stop after a SavedVariables load failure")
 
 print("core refresh tests passed")

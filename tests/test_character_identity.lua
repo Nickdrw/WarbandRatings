@@ -201,6 +201,27 @@ assert(not Database.SaveCharacter("pvp-42", conflictingCurrentGUID)
         and Database.GetCurrentCharacters()["Reused-Realm"].guid == currentGUID,
     "a different GUID must not overwrite an occupied current-season slot")
 
+assert(ns.History.RecordMatch("pvp-42", "Reused", "Realm", 62, 1, 1210, nil, nil, 2150, false, 2, nil, currentGUID))
+local points = replacement.series.global.arena2v2.points
+local pending = points[#points]
+local foreignGUID = conflictingCurrentGUID.guid
+local previousLastUpdated = replacement.lastUpdated
+assert(not Database.SaveLastMMR("pvp-42", "Reused", "Realm", 62, 1, 2000, 100, foreignGUID)
+        and replacement.lastMMR.arena2v2 == 1650 and replacement.lastUpdated == previousLastUpdated,
+    "MMR capture must preserve a same-name character's saved rating metadata")
+assert(not ns.History.RecordMatch("pvp-42", "Reused", "Realm", 62, 1, 2000, nil, nil, 2160, false, 3, nil, foreignGUID)
+        and #points == 2,
+    "a different GUID must not add matches to an occupied same-season slot")
+assert(not ns.History.EnrichPendingMMR("pvp-42", "Reused", "Realm", 62, 1, 2000, 2, foreignGUID)
+        and not ns.History.EnrichMatchPostMMR("pvp-42", "Reused", "Realm", 62, 1, 2000, 2, foreignGUID)
+        and pending[3] == 0 and pending[9] == "pending",
+    "MMR enrichment must leave an occupied same-name character's recorded match untouched")
+assert(ns.History.EnrichPendingMMR("pvp-42", "Reused", "Realm", 62, 1, 1260, 2, currentGUID)
+        and ns.History.EnrichMatchPostMMR("pvp-42", "Reused", "Realm", 62, 1, 1270, 2, currentGUID)
+        and pending[3] == 1270 and pending[9] == "postmatch"
+        and Database.SaveLastMMR("pvp-42", "Reused", "Realm", 62, 1, 1270, 10, currentGUID),
+    "the current owner must still be able to save and enrich MMR")
+
 -- Subsequent genuine renames must still work while the earlier namesake stays
 -- under its original name in the historical season.
 currentName = "Reusednew"

@@ -485,4 +485,36 @@ assert(History.GetLastSession("Tester-Realm").startTime == savedSession.startTim
 WarbandRatingsDB.history.lastSessions["Broken-Realm"] = { startTime = now, endTime = now - 1 }
 assert(History.GetLastSession("Broken-Realm") == nil, "malformed saved sessions should be ignored")
 
+do
+    local function Match(timestamp, rating, sequence)
+        return { timestamp, rating, 0, 0, 0, 1, false, sequence }
+    end
+    local oldSeries = { points = { Match(100, 1500), Match(200, 1510, 1), Match(300, 1520, 2) } }
+    local newSeries = { points = { Match(500, 1530, 3), Match(600, 1540, 5), Match(700, 1550, 6) } }
+    local old = { lastUpdated = 400, series = { global = { arena2v2 = oldSeries } } }
+    local new = { series = { global = { arena2v2 = newSeries } } }
+    assert(History.HasContinuingMatchHistory(old, new, "arena2v2", nil, 2, 6),
+        "a missing legacy sequence and an unrecorded game must not invalidate a chronological handoff")
+    newSeries.points[2][8] = 2
+    assert(not History.HasContinuingMatchHistory(old, new, "arena2v2", nil, 2, 6),
+        "an interior target sequence from before the handoff must invalidate it")
+    newSeries.points[2][8] = 5
+    oldSeries.points[1][8] = 3
+    assert(not History.HasContinuingMatchHistory(old, new, "arena2v2", nil, 2, 6),
+        "an interior source sequence from after the handoff must invalidate it")
+    oldSeries.points[1][8] = nil
+
+    local overlap = { points = { Match(330, 1521, 2), Match(500, 1530, 3) } }
+    local merged = assert(History.MergeRenameSeries(oldSeries, overlap))
+    assert(#merged.points == 4 and merged.points[3][1] == 300 and merged.points[3][2] == 1521,
+        "a sequence overlap within the duplicate window must retain one match and keep its original timestamp")
+    overlap.points[1][1] = 331
+    local refused, mergeError = History.MergeRenameSeries(oldSeries, overlap)
+    assert(refused == nil and mergeError:find("match 2", 1, true),
+        "a sequence collision outside the duplicate window must refuse the merge")
+    assert(#oldSeries.points == 3 and oldSeries.points[3][1] == 300 and oldSeries.points[3][2] == 1520
+        and #overlap.points == 2 and overlap.points[1][1] == 331 and overlap.points[1][2] == 1521,
+        "refusing a collision must preserve both source graphs")
+end
+
 print("history tests passed")

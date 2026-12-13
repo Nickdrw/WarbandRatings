@@ -208,6 +208,7 @@ source.specPVPStats[72] = { soloShuffle = { ownerCharacterKey = "Oldname-Realm",
 source.series.specs[72] = { soloShuffle = { points = { { 1100, 1400, 1450, 0, 0, 1, true, 5, "postmatch", 72 } } } }
 assert(Identity.CheckForRename(true))
 StaticPopupDialogs[dialog.key].OnAccept(nil, dialog.data)
+StaticPopupDialogs[dialog.key].OnHide(dialog)
 assert(refreshes == 1 and messages[#messages]:find("Merged", 1, true), "only confirmation should commit and refresh")
 local characters = WarbandRatingsDB.seasons["pvp-42"].characters
 local merged = characters["Newname-Realm"]
@@ -286,12 +287,89 @@ assert(merged.specRatings[71].soloShuffle == 1520 and merged.titleProgress.legen
 Reset()
 local sourceOnly = Copy(source)
 sourceOnly.seasonKey = "pvp-40"
+sourceOnly.classFilename = ""
+sourceOnly.recoveredFromHistory = true
 WarbandRatingsDB.seasons["pvp-40"] = { seasonKey = "pvp-40", archived = true, characters = { ["Oldname-Realm"] = sourceOnly } }
+local archivedNamesake = Character("Newname", "Player-1-other", 3)
+archivedNamesake.seasonKey = "pvp-39"
+archivedNamesake.classFilename = "MAGE"
+WarbandRatingsDB.seasons["pvp-39"] = { seasonKey = "pvp-39", archived = true, characters = { ["Newname-Realm"] = archivedNamesake } }
+assert(Identity.ReviewNamedMerge("Oldname-Realm"), "an unrelated archived namesake and missing class on older history must not block review")
+StaticPopupDialogs[dialog.key].OnHide(dialog)
 assert(Identity.Merge("Oldname-Realm", "Newname-Realm", playerGUID))
 local recoveredSeason = WarbandRatingsDB.seasons["pvp-40"].characters["Newname-Realm"]
 assert(recoveredSeason and recoveredSeason.seasonKey == "pvp-40" and recoveredSeason.guid == playerGUID
+    and recoveredSeason.classFilename == "WARRIOR"
     and recoveredSeason.specPVPStats[71].soloShuffle.ownerCharacterKey == "Newname-Realm",
     "a season known only under the old name must be preserved under the new identity")
+assert(WarbandRatingsDB.seasons["pvp-39"].characters["Newname-Realm"] == archivedNamesake,
+    "an archived namesake in an unaffected season must stay separate")
+
+-- A real rename can split the saved graph at a match sequence boundary, with
+-- the same lifetime HKs and no matching ratings, MMR, or recorded matches.
+Reset()
+source, target = Character("Oldname", nil, 16), Character("Newname", playerGUID, 36)
+source.lastUpdated = 2650
+local charactersByName = WarbandRatingsDB.seasons["pvp-42"].characters
+charactersByName["Oldname-Realm"], charactersByName["Newname-Realm"] = source, target
+local postRenamePoints = {}
+for index, point in ipairs(target.series.specs[71].soloShuffle.points) do
+    if index >= 17 and index ~= 31 then postRenamePoints[#postRenamePoints + 1] = point end
+end
+target.series.specs[71].soloShuffle.points = postRenamePoints
+target.ratings.hk = source.ratings.hk + 1
+assert(#Identity.GetCandidates() == 0, "a continuing sequence alone must not suggest merging distinct entries")
+target.ratings.hk = source.ratings.hk
+postRenamePoints[1][8] = 18
+assert(#Identity.GetCandidates() == 0, "history with no exact sequence handoff must not suggest a rename")
+postRenamePoints[1][8] = 17
+source.lastUpdated = 2750
+assert(#Identity.GetCandidates() == 0, "the first match under the current name must follow the old snapshot")
+source.lastUpdated = 2650
+source.specPVPStats[71].soloShuffle.seasonTotalsUntrusted = true
+assert(#Identity.GetCandidates() == 0, "untrusted counters must not establish a sequence handoff")
+source.specPVPStats[71].soloShuffle.seasonTotalsUntrusted = nil
+
+candidates = Identity.GetCandidates()
+assert(#candidates == 1 and candidates[1].sourceKey == "Oldname-Realm",
+    "a verified match sequence handoff must suggest a rename even without overlapping recorded matches")
+assert(Identity.CheckForRename(true), "the handoff should open the existing merge confirmation")
+assert(dialog.text:find("Recorded matches continue", 1, true), "the review must explain why it suggested this pair")
+assert(charactersByName["Oldname-Realm"] == source, "the suggestion must wait for confirmation before merging")
+StaticPopupDialogs[dialog.key].OnAccept(nil, dialog.data)
+StaticPopupDialogs[dialog.key].OnHide(dialog)
+merged = charactersByName["Newname-Realm"]
+assert(charactersByName["Oldname-Realm"] == nil
+    and #merged.series.specs[71].soloShuffle.points == 35
+    and merged.specPVPStats[71].soloShuffle.seasonPlayed == 36,
+    "the confirmed merge must keep both parts of the graph and the current cumulative game total")
+
+Reset()
+source.series.specs[71].soloShuffle.points = {}
+assert(#Identity.GetCandidates() == 0, "manual review must also work for records with insufficient evidence")
+source.guid = "Player-1-other"
+assert(not Identity.ReviewNamedMerge("Oldname-Realm"), "an explicit review cannot override a conflicting GUID")
+source.guid = nil
+assert(not Identity.ReviewNamedMerge("Oldnam-Realm"), "an explicit review requires the exact saved key")
+assert(Identity.ReviewNamedMerge("Oldname-Realm"), "the named command should open a confirmation without an automatic match")
+assert(dialog.data.sourceKey == "Oldname-Realm" and WarbandRatingsDB.characterMergeBackup == nil
+    and WarbandRatingsDB.seasons["pvp-42"].characters["Oldname-Realm"] == source,
+    "manual review must leave the named records intact until confirmation")
+StaticPopupDialogs[dialog.key].OnHide(dialog)
+
+Reset()
+local sourceArchive = Copy(source)
+sourceArchive.seasonKey = "pvp-41"
+WarbandRatingsDB.seasons["pvp-41"] = { seasonKey = "pvp-41", archived = true, characters = { ["Oldname-Realm"] = sourceArchive } }
+target.series.specs[71].soloShuffle.points[1][1] = 1250
+assert(Identity.ReviewNamedMerge("Oldname-Realm"))
+StaticPopupDialogs[dialog.key].OnAccept(nil, dialog.data)
+StaticPopupDialogs[dialog.key].OnHide(dialog)
+assert(WarbandRatingsDB.seasons["pvp-42"].characters["Oldname-Realm"] == source
+    and WarbandRatingsDB.seasons["pvp-42"].characters["Newname-Realm"] == target
+    and WarbandRatingsDB.seasons["pvp-41"].characters["Oldname-Realm"] == sourceArchive
+    and not WarbandRatingsDB.characterMergeBackup,
+    "conflicting timestamps for one game number must abort the whole merge, including other seasons")
 
 Reset()
 WarbandRatingsDB.storageMigrationError = "failed"

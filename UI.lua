@@ -3618,6 +3618,21 @@ UI.GraphScope = {
     },
 }
 
+function UI.GraphScope.GetPlayerKey()
+    local name = UnitName("player")
+    local realm = GetNormalizedRealmName() or GetRealmName():gsub("%s", "")
+    if not name or not realm then return nil end
+    return Utils.CharKey(name, realm), UnitGUID and UnitGUID("player")
+end
+
+function UI.GraphScope.IsCharacterOwned(character, guid)
+    return not guid or not character or not character.guid or character.guid == guid
+end
+
+function UI.GraphScope.CanUseCurrentSession(charKey, guid)
+    return charKey and (not guid or UI.GraphScope.IsCharacterOwned(Database.GetCurrentCharacters()[charKey], guid))
+end
+
 function UI.StartHistorySession(isReload)
     local now = time()
     local savedStart = tonumber(Database.GetCharacterSetting("historyGraphSessionStart"))
@@ -3627,14 +3642,17 @@ function UI.StartHistorySession(isReload)
         and savedStart or now
     UI.GraphScope.sessionStart = sessionStart
     UI.GraphScope.sessionHasGames = false
-    local charKey = Utils.CharKey(UnitName("player"), GetNormalizedRealmName() or GetRealmName():gsub("%s", ""))
-    if not History.GetLastSession(charKey) then
-        local legacySession = Database.GetCharacterSetting("historyGraphLastSession")
-        if type(legacySession) == "table" then
-            History.SaveLastSession(charKey, legacySession.startTime, legacySession.endTime)
+    local charKey, guid = UI.GraphScope.GetPlayerKey()
+    UI.GraphScope.lastSession = nil
+    if UI.GraphScope.CanUseCurrentSession(charKey, guid) then
+        if not History.GetLastSession(charKey) then
+            local legacySession = Database.GetCharacterSetting("historyGraphLastSession")
+            if type(legacySession) == "table" then
+                History.SaveLastSession(charKey, legacySession.startTime, legacySession.endTime)
+            end
         end
+        UI.GraphScope.lastSession = History.GetLastSession(charKey)
     end
-    UI.GraphScope.lastSession = History.GetLastSession(charKey)
     Database.SetCharacterSetting("historyGraphSessionStart", sessionStart)
 end
 
@@ -3646,17 +3664,14 @@ end
 
 function UI.GraphScope.IsCurrentCharacter(charKey)
     if not charKey then return false end
-    local name = UnitName("player")
-    local realm = GetNormalizedRealmName() or GetRealmName():gsub("%s", "")
-    return name and realm and charKey == Utils.CharKey(name, realm) or false
+    local currentKey, guid = UI.GraphScope.GetPlayerKey()
+    return charKey == currentKey and UI.GraphScope.CanUseCurrentSession(currentKey, guid) or false
 end
 
 function UI.GraphScope.GetSessionEnd(sessionStart, now)
     if not sessionStart or sessionStart <= 0 or sessionStart > now then return nil end
-    local name = UnitName("player")
-    local realm = GetNormalizedRealmName() or GetRealmName():gsub("%s", "")
-    if not name or not realm then return nil end
-    local charKey = Utils.CharKey(name, realm)
+    local charKey, guid = UI.GraphScope.GetPlayerKey()
+    if not UI.GraphScope.CanUseCurrentSession(charKey, guid) then return nil end
     local sessionEnd
     local function CheckSeries(seriesByColumn)
         for _, series in pairs(seriesByColumn or {}) do
@@ -3670,7 +3685,7 @@ function UI.GraphScope.GetSessionEnd(sessionStart, now)
     end
     for _, seasonKey in ipairs(History.GetAvailableSeasonKeys()) do
         local character = History.GetSeasonCharacters(seasonKey)[charKey]
-        if character and character.series then
+        if character and character.series and UI.GraphScope.IsCharacterOwned(character, guid) then
             CheckSeries(character.series.global)
             for _, specSeries in pairs(character.series.specs or {}) do CheckSeries(specSeries) end
         end
@@ -3681,7 +3696,7 @@ end
 function UI.GraphScope.SaveSession(sessionStart, now)
     local sessionEnd = UI.GraphScope.GetSessionEnd(sessionStart, now)
     if not sessionEnd then return end
-    local charKey = Utils.CharKey(UnitName("player"), GetNormalizedRealmName() or GetRealmName():gsub("%s", ""))
+    local charKey = UI.GraphScope.GetPlayerKey()
     if History.SaveLastSession(charKey, sessionStart, sessionEnd) then
         UI.GraphScope.lastSession = History.GetLastSession(charKey)
     end
@@ -3707,10 +3722,8 @@ function UI.GraphScope.AssignSessionPlayDays(sessionStart, sessionEnd)
     local playDay = date("%Y-%m-%d", sessionStart)
     if playDay == date("%Y-%m-%d", sessionEnd) then return end
 
-    local name = UnitName("player")
-    local realm = GetNormalizedRealmName() or GetRealmName():gsub("%s", "")
-    if not name or not realm then return end
-    local charKey = Utils.CharKey(name, realm)
+    local charKey, guid = UI.GraphScope.GetPlayerKey()
+    if not UI.GraphScope.CanUseCurrentSession(charKey, guid) then return end
     local function AssignSeriesPlayDays(seriesByColumn)
         for _, series in pairs(seriesByColumn or {}) do
             for _, point in ipairs(series.points or {}) do
@@ -3725,7 +3738,7 @@ function UI.GraphScope.AssignSessionPlayDays(sessionStart, sessionEnd)
     end
     for _, seasonKey in ipairs(History.GetAvailableSeasonKeys()) do
         local character = History.GetSeasonCharacters(seasonKey)[charKey]
-        if character and character.series then
+        if character and character.series and UI.GraphScope.IsCharacterOwned(character, guid) then
             AssignSeriesPlayDays(character.series.global)
             for _, specSeries in pairs(character.series.specs or {}) do
                 AssignSeriesPlayDays(specSeries)
